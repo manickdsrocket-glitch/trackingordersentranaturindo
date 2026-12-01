@@ -200,7 +200,7 @@ export const ActivitiesView: React.FC = () => {
                         <span>Staff/Aktor: <strong className="text-slate-700">{act.actorName}</strong></span>
                       </div>
                       <span className="uppercase text-[9px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        Role: {act.actorRole}
+                        Role: {act.actorRole === 'viewer' ? 'STAFF' : act.actorRole}
                       </span>
                     </div>
                   </div>
