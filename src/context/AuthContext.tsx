@@ -44,6 +44,12 @@ interface AuthContextType {
   updateUserRole: (newRole: UserRole) => void;
 }
 
+interface AuthErrorModalState {
+  code: string;
+  message: string;
+  hostname: string;
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const ADMIN_EMAILS = ['manickdsrocket@gmail.com', 'mdspanjang@gmail.com'];
@@ -56,63 +62,64 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(
     getGoogleAccessToken()
   );
-  const [authErrorModal, setAuthErrorModal] = useState<{
-    code: string;
-    message: string;
-    hostname: string;
-  } | null>(null);
+  const [authErrorModal, setAuthErrorModal] = useState<AuthErrorModalState | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      if (currentUser) {
-        setAuthErrorModal(null);
-        const token = getGoogleAccessToken();
-        if (token) {
-          setDriveAccessToken(token);
-        } else if (!getIsSigningIn()) {
-          setGoogleAccessToken(null);
-          setDriveAccessToken(null);
-        }
 
-        const emailLower = (currentUser.email || '').toLowerCase().trim();
-        const isMaster = ADMIN_EMAILS.includes(emailLower);
-        setIsBootstrapAdmin(isMaster);
-
-        if (isMaster) {
-          setRole('admin');
-        } else {
-          try {
-            const { data: memberRow } = await supabase
-              .from('members')
-              .select('uid, role')
-              .or(`uid.eq.${currentUser.uid},email.eq.${emailLower}`)
-              .maybeSingle();
-
-            if (memberRow?.role === 'admin') {
-              setRole('admin');
-              setIsBootstrapAdmin(true);
-            } else {
-              // Pastikan semua akun login non-admin langsung berstatus 'staff'
-              setRole('staff');
-              if (memberRow && memberRow.role === 'viewer') {
-                await supabase
-                  .from('members')
-                  .update({ role: 'staff', updated_at: new Date().toISOString() })
-                  .eq('uid', memberRow.uid);
-              }
-            }
-          } catch {
-            setRole('staff');
-          }
-        }
-      } else {
+      if (!currentUser) {
         setGoogleAccessToken(null);
         setDriveAccessToken(null);
         setRole('staff');
         setIsBootstrapAdmin(false);
+        setLoading(false);
+        return;
       }
-      setLoading(false);
+
+      setAuthErrorModal(null);
+      const token = getGoogleAccessToken();
+      if (token) {
+        setDriveAccessToken(token);
+      } else if (!getIsSigningIn()) {
+        setGoogleAccessToken(null);
+        setDriveAccessToken(null);
+      }
+
+      const emailLower = (currentUser.email || '').toLowerCase().trim();
+      const isMaster = ADMIN_EMAILS.includes(emailLower);
+      setIsBootstrapAdmin(isMaster);
+
+      if (isMaster) {
+        setRole('admin');
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const { data: memberRow } = await supabase
+          .from('members')
+          .select('uid, role')
+          .or(`uid.eq.${currentUser.uid},email.eq.${emailLower}`)
+          .maybeSingle();
+
+        if (memberRow?.role === 'admin') {
+          setRole('admin');
+          setIsBootstrapAdmin(true);
+        } else {
+          setRole('staff');
+          if (memberRow && memberRow.role === 'viewer') {
+            await supabase
+              .from('members')
+              .update({ role: 'staff', updated_at: new Date().toISOString() })
+              .eq('uid', memberRow.uid);
+          }
+        }
+      } catch {
+        setRole('staff');
+      } finally {
+        setLoading(false);
+      }
     });
 
     return () => unsubscribe();
@@ -125,16 +132,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = async () => {
     if (getIsSigningIn()) return;
+
     try {
       setIsSigningIn(true);
       setAuthErrorModal(null);
+
       const freshProvider = new GoogleAuthProvider();
-      freshProvider.setCustomParameters({
-        prompt: 'select_account',
-      });
+      freshProvider.setCustomParameters({ prompt: 'select_account' });
+
       const result = await signInWithPopup(auth, freshProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       const token = credential?.accessToken || null;
+
       if (token) {
         setGoogleAccessToken(token);
       }
@@ -142,6 +151,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const code = error?.code || 'auth/unknown';
       const message = error?.message || String(error);
       console.warn('Google sign-in warning:', code, message);
+
       if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
         setAuthErrorModal({
           code,
@@ -162,8 +172,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setDriveAccessToken(existing);
         return existing;
       }
-      setGoogleAccessToken(null);
-      setDriveAccessToken(null);
+      clearDriveAccessToken();
     }
 
     try {
@@ -172,9 +181,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const result = await signInWithPopup(auth, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       let token = credential?.accessToken || null;
-      if (!token) {
-        return null;
-      }
+
+      if (!token) return null;
 
       let hasDrive = await verifyTokenHasDriveScope(token);
       if (!hasDrive && !forceConsent) {
@@ -182,14 +190,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const retryResult = await signInWithPopup(auth, consentProvider);
         const retryCred = GoogleAuthProvider.credentialFromResult(retryResult);
         token = retryCred?.accessToken || null;
+
         if (token) {
           hasDrive = await verifyTokenHasDriveScope(token);
         }
       }
 
       if (!token || !hasDrive) {
-        setGoogleAccessToken(null);
-        setDriveAccessToken(null);
+        clearDriveAccessToken();
         throw new Error(
           'Izin akses Google Drive belum dicentang saat login. Silakan klik tombol lagi dan centang kotak izin Google Drive pada jendela Google.'
         );
@@ -212,8 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutUser = async () => {
     try {
       await signOut(auth);
-      setGoogleAccessToken(null);
-      setDriveAccessToken(null);
+      clearDriveAccessToken();
     } catch (error) {
       console.error('Sign out error:', error);
     }
@@ -249,21 +256,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   Popup Login Google Tertutup ({authErrorModal.code})
                 </h3>
                 <p className="text-xs text-slate-600 mt-1">
-                  Domain saat ini: <span className="font-mono font-semibold text-slate-800">{authErrorModal.hostname}</span>
+                  Domain saat ini:{' '}
+                  <span className="font-mono font-semibold text-slate-800">
+                    {authErrorModal.hostname}
+                  </span>
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setAuthErrorModal(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold px-2 py-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold px-2 py-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-2 leading-relaxed">
-              <p className="font-bold">
-                Penyebab utama jika popup tertutup:
-              </p>
+              <p className="font-bold">Penyebab utama jika popup tertutup:</p>
               <ol className="list-decimal list-inside space-y-1.5">
                 <li>
                   Pastikan domain{' '}
@@ -271,7 +280,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   <strong>Authorized domains</strong> pada project Firebase{' '}
                   <span className="font-mono font-bold bg-amber-100 px-1 py-0.5 rounded">
                     ordertracking-223b6
-                  </span>.
+                  </span>
+                  .
                 </li>
                 <li>
                   Agar semua akun Gmail lain bisa login, pastikan status <strong>OAuth Consent Screen</strong> di Google Cloud project{' '}
@@ -296,18 +306,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 rel="noopener noreferrer"
                 className="w-full text-center px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-semibold transition-colors"
               >
-                2. Buka OAuth Consent Screen & Klik &quot;PUBLISH APP&quot; ↗
+                2. Buka OAuth Consent Screen &amp; Klik &quot;PUBLISH APP&quot; ↗
               </a>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
+                type="button"
                 onClick={() => setAuthErrorModal(null)}
                 className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 Tutup
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setAuthErrorModal(null);
                   signInWithGoogle();
