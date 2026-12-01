@@ -553,7 +553,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>Oleh: <strong className="text-slate-600">{act.actorName}</strong></span>
                           <span>&bull;</span>
                           <span className="uppercase font-semibold tracking-wider text-[9px] text-emerald-600">
-                            {act.actorRole}
+                            {act.actorRole === 'viewer' ? 'STAFF' : act.actorRole}
                           </span>
                         </div>
                       </div>
