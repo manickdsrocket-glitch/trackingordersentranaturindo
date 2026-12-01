@@ -720,13 +720,14 @@ export const OrderModal: React.FC<OrderModalProps> = ({
       setIsOwnerManuallyEdited(false);
     }
 
-    // Sinkronkan produk terdeteksi dari array produkItems maupun string produkText
     let resolvedItems: SelectedProductItem[] = [];
     if (params.produkItems && params.produkItems.length > 0) {
-      resolvedItems = params.produkItems.map((item) => ({
-        name: String(item.name || '').trim(),
-        qty: Math.max(1, Number(item.qty) || 1),
-      })).filter((it) => Boolean(it.name));
+      resolvedItems = params.produkItems
+        .map((item) => ({
+          name: String(item.name || '').trim(),
+          qty: Math.max(1, Number(item.qty) || 1),
+        }))
+        .filter((it) => Boolean(it.name));
     } else if (params.produkText && params.produkText.trim()) {
       const parsedFallback =
         typeof parseProductsSoldString === 'function'
@@ -802,9 +803,10 @@ export const OrderModal: React.FC<OrderModalProps> = ({
     setUploadingToDrive(true);
     try {
       const cleanCode = (orderCodeHint || noPemesanan || detectedOrderId || detectedResiNo || '').trim();
-      const customName = cleanCode && !fileToUpload.name.includes(cleanCode)
-        ? `RESI_${cleanCode}_${fileToUpload.name}`
-        : `RESI_${fileToUpload.name}`;
+      const customName =
+        cleanCode && !fileToUpload.name.includes(cleanCode)
+          ? `RESI_${cleanCode}_${fileToUpload.name}`
+          : `RESI_${fileToUpload.name}`;
 
       const uploaded = await uploadResiToGoogleDrive(fileToUpload, token, customName);
       if (uploaded.webViewLink) {
@@ -821,9 +823,10 @@ export const OrderModal: React.FC<OrderModalProps> = ({
             const freshToken = await requestDriveAccessToken(true);
             if (freshToken) {
               const cleanCode = (orderCodeHint || noPemesanan || detectedOrderId || detectedResiNo || '').trim();
-              const customName = cleanCode && !fileToUpload.name.includes(cleanCode)
-                ? `RESI_${cleanCode}_${fileToUpload.name}`
-                : `RESI_${fileToUpload.name}`;
+              const customName =
+                cleanCode && !fileToUpload.name.includes(cleanCode)
+                  ? `RESI_${cleanCode}_${fileToUpload.name}`
+                  : `RESI_${fileToUpload.name}`;
               const retryUploaded = await uploadResiToGoogleDrive(fileToUpload, freshToken, customName);
               if (retryUploaded.webViewLink) {
                 setDrivePrintUrl(retryUploaded.webViewLink);
@@ -1039,12 +1042,19 @@ export const OrderModal: React.FC<OrderModalProps> = ({
         setScanProgress(100);
 
         const cleanPdfStore = cleanScannedStoreName(detectedStore, `${pdfText || ''}\n${aiData?.rawText || ''}`);
-        const cleanPdfKurir = detectSmartCourier(detectedKurir, detectedRes, detectedOrd, `${pdfText || ''}\n${aiData?.rawText || ''}`);
+        const cleanPdfKurir = detectSmartCourier(
+          detectedKurir,
+          detectedRes,
+          detectedOrd,
+          `${pdfText || ''}\n${aiData?.rawText || ''}`
+        );
         const pdfSummary = [
-          detectedOrd ? `No. Pesanan: ${detectedOrd}` : (detectedRes ? `No. Resi: ${detectedRes}` : ''),
+          detectedOrd ? `No. Pesanan: ${detectedOrd}` : detectedRes ? `No. Resi: ${detectedRes}` : '',
           cleanPdfStore ? `Toko: ${cleanPdfStore}` : '',
           cleanPdfKurir ? `Kurir: ${cleanPdfKurir}` : '',
-        ].filter(Boolean).join(' • ');
+        ]
+          .filter(Boolean)
+          .join(' • ');
 
         if (pdfSummary) {
           setScanSuccessMessage(`Berhasil terscan otomatis dari PDF: ${pdfSummary}`);
@@ -1174,12 +1184,19 @@ export const OrderModal: React.FC<OrderModalProps> = ({
       });
 
       const cleanImgStore = cleanScannedStoreName(finalStore, `${ocrText || ''}\n${aiData?.rawText || ''}`);
-      const cleanImgKurir = detectSmartCourier(finalKurir, finalResiNo, finalOrderId, `${ocrText || ''}\n${aiData?.rawText || ''}`);
+      const cleanImgKurir = detectSmartCourier(
+        finalKurir,
+        finalResiNo,
+        finalOrderId,
+        `${ocrText || ''}\n${aiData?.rawText || ''}`
+      );
       const extractedSummary = [
-        finalOrderId ? `No. Pesanan: ${finalOrderId}` : (finalResiNo ? `No. Resi: ${finalResiNo}` : ''),
+        finalOrderId ? `No. Pesanan: ${finalOrderId}` : finalResiNo ? `No. Resi: ${finalResiNo}` : '',
         cleanImgStore ? `Toko: ${cleanImgStore}` : '',
         cleanImgKurir ? `Kurir: ${cleanImgKurir}` : '',
-      ].filter(Boolean).join(' • ');
+      ]
+        .filter(Boolean)
+        .join(' • ');
 
       if (extractedSummary) {
         setScanSuccessMessage(`Berhasil terscan otomatis: ${extractedSummary}`);
@@ -1239,6 +1256,9 @@ export const OrderModal: React.FC<OrderModalProps> = ({
         }
       }
 
+      const hasDriveResiLink = finalDriveUrl.startsWith('http');
+      const hasDriveBriLink = finalBriProof.startsWith('http');
+
       const payloadData = {
         orderDate,
         storeName: storeName.trim(),
@@ -1247,20 +1267,22 @@ export const OrderModal: React.FC<OrderModalProps> = ({
         ownerName: (ownerName.trim() || safeResolveOwner(storeName.trim())).trim(),
         noPemesanan: noPemesanan.trim(),
         noResi: detectedResiNo.trim() || '',
-        resiFileData: uploadedImagePreview || '',
+        // Simpan Base64 HANYA jika upload Google Drive gagal/belum ada
+        resiFileData: hasDriveResiLink ? '' : uploadedImagePreview || '',
         resiFileName: resiFileName.trim() || '',
         productsSold: finalProductsString,
         quantity: Number(quantity) || 1,
         checklistComplete,
         shippingStatus,
-        dropoffDate: shippingStatus === 'Package Sent' ? (dropoffDate || todayStr) : '',
+        dropoffDate: shippingStatus === 'Package Sent' ? dropoffDate || todayStr : '',
         drivePrintUrl: finalDriveUrl,
         notes: notes.trim(),
         disbursedToBri,
         disbursementStatus: disbursedToBri ? 'Sudah cair' : disbursementStatus,
         disbursementDate: disbursedToBri && !disbursementDate ? todayStr : disbursementDate,
         disbursementProof: finalBriProof,
-        disbursementProofData: disbursementProofPreview || '',
+        // Simpan Base64 HANYA jika upload bukti BRI ke Google Drive gagal/belum ada
+        disbursementProofData: hasDriveBriLink ? '' : disbursementProofPreview || '',
         disbursementProofFileName: disbursementProofFileName.trim() || '',
         verifiedCheck,
       };
@@ -2123,7 +2145,7 @@ export const OrderModal: React.FC<OrderModalProps> = ({
               </label>
               <input
                 type="date"
-                value={shippingStatus === 'Package Sent' ? (dropoffDate || todayStr) : ''}
+                value={shippingStatus === 'Package Sent' ? dropoffDate || todayStr : ''}
                 readOnly
                 disabled
                 title="Terisi otomatis saat status berubah menjadi Package Sent (tidak dapat diisi manual)"
@@ -2250,7 +2272,11 @@ export const OrderModal: React.FC<OrderModalProps> = ({
 
                       {(disbursementProof.startsWith('http') || disbursementProofPreview) && (
                         <a
-                          href={disbursementProof.startsWith('http') ? disbursementProof : SENTRA_RESI_DRIVE_FOLDER_URL}
+                          href={
+                            disbursementProof.startsWith('http')
+                              ? disbursementProof
+                              : SENTRA_RESI_DRIVE_FOLDER_URL
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 shadow-2xs transition-colors"
