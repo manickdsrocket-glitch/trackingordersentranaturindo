@@ -5,6 +5,9 @@
   --font-mono: "JetBrains Mono", monospace;
 }
 
+html,
 body {
   font-family: var(--font-sans);
+  touch-action: auto;
+  overflow-x: auto;
 }
