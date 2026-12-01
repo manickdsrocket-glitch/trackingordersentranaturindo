@@ -11,3 +11,20 @@ body {
   touch-action: auto;
   overflow-x: auto;
 }
+
+/* Saat mode Zoom Out / Muat 1 Layar aktif, padatkan padding tabel agar muat tanpa geser kanan-kiri */
+html.compact-table-mode table {
+  width: 100% !important;
+  min-width: 0 !important;
+  table-layout: auto !important;
+}
+
+html.compact-table-mode th,
+html.compact-table-mode td {
+  padding-left: 0.35rem !important;
+  padding-right: 0.35rem !important;
+  padding-top: 0.45rem !important;
+  padding-bottom: 0.45rem !important;
+  font-size: 11px !important;
+  white-space: normal !important;
+}
