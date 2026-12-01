@@ -17,7 +17,9 @@ import {
   FolderOpen,
   Clock,
   Calendar,
+  Loader2,
 } from 'lucide-react';
+import { supabase } from '../supabaseClient';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -64,6 +66,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [resiToPrint, setResiToPrint] = useState<OrderRecord | null>(null);
+  const [loadingFileOrderId, setLoadingFileOrderId] = useState<string | null>(null);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -73,6 +76,57 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       return false;
     }
     return true;
+  };
+
+  // Fetch on-demand untuk kolom Base64 besar agar query daftar order tetap ringan
+  const fetchOrderAttachmentsOnDemand = async (order: OrderRecord): Promise<OrderRecord> => {
+    if (order.resiFileData || order.disbursementProofData) {
+      return order;
+    }
+    try {
+      setLoadingFileOrderId(order.id);
+      const { data, error } = await supabase
+        .from('orders')
+        .select('resi_file_data, disbursement_proof_data')
+        .eq('id', order.id)
+        .maybeSingle();
+
+      if (error || !data) return order;
+
+      return {
+        ...order,
+        resiFileData: data.resi_file_data || order.resiFileData || '',
+        disbursementProofData: data.disbursement_proof_data || order.disbursementProofData || '',
+      };
+    } finally {
+      setLoadingFileOrderId(null);
+    }
+  };
+
+  const handleOpenResiModal = async (order: OrderRecord) => {
+    const fullOrder = await fetchOrderAttachmentsOnDemand(order);
+    setResiToPrint(fullOrder);
+  };
+
+  const handleOpenDisbursementProof = async (order: OrderRecord) => {
+    const fullOrder = await fetchOrderAttachmentsOnDemand(order);
+    if (fullOrder.disbursementProofData) {
+      const win = window.open();
+      if (win) {
+        win.document.write(
+          `<iframe src="${fullOrder.disbursementProofData}" frameborder="0" style="border:0; top:0px; left:0px; bottom:0px; right:0px; width:100%; height:100%;" allowfullscreen></iframe>`
+        );
+      }
+    }
+  };
+
+  const handleOpenEditWithAttachments = async (order: OrderRecord) => {
+    if (order.resiFileName || order.disbursementProofFileName) {
+      const fullOrder = await fetchOrderAttachmentsOnDemand(order);
+      onOpenOrderModal(fullOrder);
+    } else {
+      onOpenOrderModal(order);
+    }
   };
 
   // Daftar unik pemilik toko
@@ -94,8 +148,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
   // Helper mengambil nama produk dengan fallback aman
   const resolveOrderProductLabel = (order: OrderRecord): string => {
-    const raw = String(order.productsSold || (order as any).products_sold || '').trim();
-    return raw;
+    return String(order.productsSold || (order as any).products_sold || '').trim();
   };
 
   // Filtered orders
@@ -104,7 +157,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       const orderOwner = (order.ownerName || getDefaultOwnerForStore(order.storeName, orders) || '').trim();
       const prodText = resolveOrderProductLabel(order);
 
-      // Search
       const searchMatch =
         searchTerm === '' ||
         (order.noPemesanan || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -680,7 +732,13 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 filteredOrders.map((order) => {
                   const isSelected = selectedOrderIds.includes(order.id);
                   const isBriDisbursed = order.disbursedToBri || order.disbursementStatus === 'Sudah cair';
-                  const hasResiFile = Boolean(order.resiFileData || order.drivePrintUrl);
+                  const hasResiFile = Boolean(
+                    order.resiFileData || order.resiFileName || order.drivePrintUrl
+                  );
+                  const hasBriProofFile = Boolean(
+                    order.disbursementProofData || order.disbursementProofFileName
+                  );
+                  const isLoadingThisRow = loadingFileOrderId === order.id;
                   const displayOwner = (order.ownerName || getDefaultOwnerForStore(order.storeName, orders) || '').trim();
                   const isCanceledOrReturned = order.shippingStatus === 'Retur' || order.shippingStatus === 'Dibatalkan';
                   const productLabel = resolveOrderProductLabel(order);
@@ -736,23 +794,28 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         )}
                       </td>
 
-                      {/* Kolom Resi */}
+                      {/* Kolom Resi (On-Demand Load) */}
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         {hasResiFile ? (
                           <button
                             type="button"
-                            onClick={() => setResiToPrint(order)}
+                            disabled={isLoadingThisRow}
+                            onClick={() => handleOpenResiModal(order)}
                             title="Klik untuk membuka & mencetak (print) file resi"
-                            className="w-8 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center justify-center shadow-xs transition-all cursor-pointer mx-auto"
+                            className="w-8 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white inline-flex items-center justify-center shadow-xs transition-all cursor-pointer mx-auto"
                           >
-                            <Printer className="w-4 h-4" />
+                            {isLoadingThisRow ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Printer className="w-4 h-4" />
+                            )}
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => {
                               if (requireAuth('mengunggah file resi')) {
-                                onOpenOrderModal(order);
+                                handleOpenEditWithAttachments(order);
                               }
                             }}
                             title="Belum ada file resi — Klik untuk upload resi"
@@ -787,7 +850,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         </span>
                       </td>
 
-                      {/* Produk Terjual (dengan fallback jelas jika kosong) */}
+                      {/* Produk Terjual */}
                       <td className="py-3 px-3 max-w-[220px]" title={productLabel || 'Klik untuk isi nama produk'}>
                         {productLabel ? (
                           <div className="font-semibold text-slate-900 line-clamp-2 leading-snug">
@@ -796,7 +859,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onOpenOrderModal(order)}
+                            onClick={() => handleOpenEditWithAttachments(order)}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold cursor-pointer"
                           >
                             <span>+ Isi Nama Produk</span>
@@ -936,14 +999,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         })()}
                       </td>
 
-                      {/* Masuk Rekening BRI + Bukti */}
+                      {/* Masuk Rekening BRI + Bukti (On-Demand Load) */}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => {
                               if (!requireAuth('mengubah status pencairan BRI')) return;
                               if (!isBriDisbursed) {
-                                onOpenOrderModal({
+                                handleOpenEditWithAttachments({
                                   ...order,
                                   disbursedToBri: true,
                                   disbursementStatus: 'Sudah cair',
@@ -980,22 +1043,26 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
                             </a>
-                          ) : order.disbursementProofData ? (
-                            <a
-                              href={order.disbursementProofData}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                          ) : hasBriProofFile ? (
+                            <button
+                              type="button"
+                              disabled={isLoadingThisRow}
+                              onClick={() => handleOpenDisbursementProof(order)}
                               className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-blue-600 shadow-2xs transition-all cursor-pointer"
                               title="Buka Bukti Pencairan BRI"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
+                              {isLoadingThisRow ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           ) : isBriDisbursed ? (
                             <button
                               type="button"
                               onClick={() => {
                                 if (requireAuth('mengunggah bukti pencairan BRI')) {
-                                  onOpenOrderModal(order);
+                                  handleOpenEditWithAttachments(order);
                                 }
                               }}
                               className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-400 hover:text-emerald-700 border border-slate-200 hover:border-emerald-300 transition-colors cursor-pointer"
@@ -1059,9 +1126,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         <div className="flex items-center justify-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              onOpenOrderModal(order);
-                            }}
+                            onClick={() => handleOpenEditWithAttachments(order)}
                             className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                             title="Edit Order"
                           >
