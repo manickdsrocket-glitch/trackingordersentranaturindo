@@ -53,6 +53,37 @@ const LEGACY_RENAMED_SKUS = new Set([
   'NAT-OSL-01',
 ]);
 
+// Kolom ringan tanpa Base64 besar (resi_file_data & disbursement_proof_data) agar daftar order cepat & bebas timeout
+const ORDER_LIST_COLUMNS = [
+  'id',
+  'workspace_id',
+  'order_date',
+  'store_name',
+  'owner_name',
+  'marketplace',
+  'courier',
+  'no_pemesanan',
+  'no_resi',
+  'resi_file_name',
+  'products_sold',
+  'quantity',
+  'checklist_complete',
+  'shipping_status',
+  'dropoff_date',
+  'drive_print_url',
+  'notes',
+  'disbursed_to_bri',
+  'disbursement_status',
+  'disbursement_date',
+  'disbursement_proof',
+  'disbursement_proof_file_name',
+  'verified_check',
+  'author_id',
+  'updated_by_name',
+  'created_at',
+  'updated_at',
+].join(', ');
+
 const toFirestoreLikeTimestamp = (isoString?: string | null) => {
   if (!isoString) return null;
   const ms = Date.parse(isoString);
@@ -102,7 +133,12 @@ const mapOrderToDbRow = (data: Partial<OrderRecord>) => {
   if (data.courier !== undefined) row.courier = data.courier;
   if (data.noPemesanan !== undefined) row.no_pemesanan = data.noPemesanan;
   if (data.noResi !== undefined) row.no_resi = data.noResi;
-  if (data.resiFileData !== undefined) row.resi_file_data = data.resiFileData;
+  if (data.resiFileData !== undefined) {
+    row.resi_file_data =
+      data.drivePrintUrl && data.drivePrintUrl.startsWith('http')
+        ? null
+        : data.resiFileData || null;
+  }
   if (data.resiFileName !== undefined) row.resi_file_name = data.resiFileName;
   if (data.productsSold !== undefined) row.products_sold = data.productsSold;
   if (data.quantity !== undefined) row.quantity = data.quantity;
@@ -115,7 +151,12 @@ const mapOrderToDbRow = (data: Partial<OrderRecord>) => {
   if (data.disbursementStatus !== undefined) row.disbursement_status = data.disbursementStatus;
   if (data.disbursementDate !== undefined) row.disbursement_date = data.disbursementDate;
   if (data.disbursementProof !== undefined) row.disbursement_proof = data.disbursementProof;
-  if (data.disbursementProofData !== undefined) row.disbursement_proof_data = data.disbursementProofData;
+  if (data.disbursementProofData !== undefined) {
+    row.disbursement_proof_data =
+      data.disbursementProof && data.disbursementProof.startsWith('http')
+        ? null
+        : data.disbursementProofData || null;
+  }
   if (data.disbursementProofFileName !== undefined) row.disbursement_proof_file_name = data.disbursementProofFileName;
   if (data.verifiedCheck !== undefined) row.verified_check = data.verifiedCheck;
   if (data.authorId !== undefined) row.author_id = data.authorId;
@@ -191,7 +232,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const [ordersRes, stocksRes, actRes, membersRes] = await Promise.all([
         supabase
           .from('orders')
-          .select('*')
+          .select(ORDER_LIST_COLUMNS)
           .eq('workspace_id', workspaceId)
           .order('order_date', { ascending: false })
           .order('created_at', { ascending: false }),
