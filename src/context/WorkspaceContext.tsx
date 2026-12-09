@@ -53,7 +53,7 @@ const LEGACY_RENAMED_SKUS = new Set([
   'NAT-OSL-01',
 ]);
 
-// Kolom ringan tanpa Base64 besar (resi_file_data & disbursement_proof_data) agar daftar order cepat & bebas timeout
+// Kolom ringan tanpa Base64 besar (resi_file_data & disbursement_proof_data) agar hemat Egress & bebas timeout
 const ORDER_LIST_COLUMNS = [
   'id',
   'workspace_id',
@@ -226,6 +226,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [loadingData, setLoadingData] = useState<boolean>(true);
   const deletedOrderIdsRef = useRef<Set<string>>(new Set());
   const deletedStockIdsRef = useRef<Set<string>>(new Set());
+  const lastLocalMutationAtRef = useRef<number>(0);
+
+  const markLocalMutation = () => {
+    lastLocalMutationAtRef.current = Date.now();
+  };
 
   const fetchAllData = useCallback(async () => {
     try {
@@ -245,7 +250,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           .select('*')
           .eq('workspace_id', workspaceId)
           .order('created_at', { ascending: false })
-          .limit(200),
+          .limit(100),
         supabase
           .from('members')
           .select('*')
@@ -300,26 +305,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setLoadingData(true);
     fetchAllData();
 
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      // Abaikan event realtime dari mutasi perangkat sendiri dalam 4 detik terakhir (state lokal sudah terupdate)
+      if (Date.now() - lastLocalMutationAtRef.current < 4000) {
+        return;
+      }
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchAllData();
+      }, 2500);
+    };
+
     const channel = supabase
       .channel('sentra-naturindo-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'orders' },
-        () => fetchAllData()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'stocks' },
-        () => fetchAllData()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'activities' },
-        () => fetchAllData()
+        scheduleRefresh
       )
       .subscribe();
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
     };
   }, [fetchAllData]);
@@ -330,6 +343,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     detail: string
   ) => {
     if (!user) return;
+    markLocalMutation();
     const actId = `act-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const nowIso = new Date().toISOString();
 
@@ -344,7 +358,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actorRole: role,
       createdAt: toFirestoreLikeTimestamp(nowIso) as any,
     };
-    setActivities((prev) => [optimisticLog, ...prev.slice(0, 199)]);
+    setActivities((prev) => [optimisticLog, ...prev.slice(0, 99)]);
 
     try {
       await supabase.from('activities').insert({
@@ -377,6 +391,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     actionTitle = 'Potong Stok Otomatis'
   ) => {
     if (!user || deltas.length === 0) return;
+    markLocalMutation();
 
     const summaryLogs: string[] = [];
 
@@ -480,6 +495,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     >
   ) => {
     ensureAuthenticated();
+    markLocalMutation();
     const orderId = `ord-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const nowIso = new Date().toISOString();
 
@@ -522,6 +538,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateOrder = async (orderId: string, updates: Partial<OrderRecord>) => {
     ensureAuthenticated();
+    markLocalMutation();
     const existingOrder = orders.find((o) => o.id === orderId);
     const updatedByName = user!.displayName || user!.email || 'Staff';
 
@@ -616,6 +633,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const deleteOrder = async (orderId: string) => {
     ensureAuthenticated();
+    markLocalMutation();
     const existingOrder = orders.find((o) => o.id === orderId);
 
     deletedOrderIdsRef.current.add(orderId);
@@ -675,6 +693,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     >
   ) => {
     ensureAuthenticated();
+    markLocalMutation();
     const stockId = `stk-${itemData.sku.toLowerCase().replace(/[^a-z0-9]/g, '-') || Date.now()}`;
     const stockReady = itemData.stockIn - itemData.stockOut;
     const nowIso = new Date().toISOString();
@@ -713,6 +732,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateStockItem = async (stockId: string, updates: Partial<StockItem>) => {
     ensureAuthenticated();
+    markLocalMutation();
     const currentItem = stocks.find((s) => s.id === stockId);
 
     const newStockIn =
@@ -760,6 +780,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     note: string
   ) => {
     ensureAuthenticated();
+    markLocalMutation();
     const currentItem = stocks.find((s) => s.id === stockId);
     if (!currentItem) throw new Error('Item stok tidak ditemukan');
 
@@ -799,6 +820,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const deleteStockItem = async (stockId: string) => {
     ensureAuthenticated();
+    markLocalMutation();
     const item = stocks.find((s) => s.id === stockId);
 
     deletedStockIdsRef.current.add(stockId);
@@ -828,6 +850,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const syncRealStocksCatalog = async () => {
     ensureAuthenticated();
+    markLocalMutation();
     const today = new Date().toISOString().split('T')[0];
 
     for (const existing of stocks) {
